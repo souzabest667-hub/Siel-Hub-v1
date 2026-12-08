@@ -1,0 +1,567 @@
+-- siel hub | mm2 | aim / esp / troll | minimiza em botao S
+local okRun, errRun = pcall(function()
+
+local cloneref = cloneref or function(x) return x end
+local Players = cloneref(game:GetService("Players"))
+local RunService = cloneref(game:GetService("RunService"))
+local UIS = cloneref(game:GetService("UserInputService"))
+local Workspace = cloneref(game:GetService("Workspace"))
+local StarterGui = cloneref(game:GetService("StarterGui"))
+local lp = Players.LocalPlayer
+
+if getgenv().SielHubStop then pcall(getgenv().SielHubStop) end
+
+local running = true
+local conns = {}
+local function track(c) table.insert(conns, c) return c end
+
+local state = {
+	aim = false, fov = false, fovSize = 200, strength = 0.7, predict = 100,
+	esp = false, names = true,
+	target = nil, spectate = false, sit = false, orbit = false,
+}
+
+local C = {
+	bg = Color3.fromRGB(12, 12, 12),
+	row = Color3.fromRGB(28, 28, 28),
+	btn = Color3.fromRGB(38, 38, 38),
+	sel = Color3.fromRGB(80, 80, 80),
+	track = Color3.fromRGB(55, 55, 55),
+	text = Color3.fromRGB(235, 235, 235),
+	dim = Color3.fromRGB(150, 150, 150),
+}
+
+local ROLE_COLORS = {
+	murderer = Color3.fromRGB(255, 60, 60),
+	sheriff = Color3.fromRGB(60, 120, 255),
+	innocent = Color3.fromRGB(80, 220, 120),
+}
+local ROLE_NAMES = { murderer = "MURDER", sheriff = "Sheriff", innocent = "" }
+
+---------------------------------------------------------------- helpers
+local function new(class, props, parent)
+	local o = Instance.new(class)
+	for k, v in pairs(props) do o[k] = v end
+	o.Parent = parent
+	return o
+end
+local function round(o, r) new("UICorner", { CornerRadius = UDim.new(0, r) }, o) end
+
+local function notify(msg)
+	pcall(function()
+		StarterGui:SetCore("SendNotification", { Title = "Siel Hub", Text = msg, Duration = 2 })
+	end)
+end
+
+local function hasTool(p, name)
+	local char = p.Character
+	local bp = p:FindFirstChildOfClass("Backpack")
+	return (char and char:FindFirstChild(name) ~= nil)
+		or (bp and bp:FindFirstChild(name) ~= nil)
+		or false
+end
+local function getRole(p)
+	if hasTool(p, "Knife") then return "murderer" end
+	if hasTool(p, "Gun") then return "sheriff" end
+	return "innocent"
+end
+local function root(p) return p and p.Character and p.Character:FindFirstChild("HumanoidRootPart") end
+local function hum(p) return p and p.Character and p.Character:FindFirstChildOfClass("Humanoid") end
+
+---------------------------------------------------------------- gui base
+local parentGui = (gethui and gethui()) or lp:WaitForChild("PlayerGui")
+local gui = new("ScreenGui", {
+	Name = "SielHub", ResetOnSpawn = false, IgnoreGuiInset = true,
+	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+}, parentGui)
+
+local fovRing = new("Frame", {
+	AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0),
+	Size = UDim2.fromOffset(400, 400), BackgroundTransparency = 1, Visible = false,
+}, gui)
+round(fovRing, 9999)
+new("UIStroke", { Color = Color3.new(1, 1, 1), Thickness = 1.5 }, fovRing)
+
+local win = new("Frame", {
+	Position = UDim2.new(0, 16, 0, 70), Size = UDim2.fromOffset(340, 330),
+	BackgroundColor3 = C.bg, BorderSizePixel = 0,
+}, gui)
+round(win, 8)
+new("UIStroke", { Color = Color3.fromRGB(60, 60, 60), Thickness = 1 }, win)
+
+local bubble = new("TextButton", {
+	Position = UDim2.new(1, -76, 0.4, 0), Size = UDim2.fromOffset(52, 52),
+	BackgroundColor3 = Color3.fromRGB(95, 95, 95), Text = "S", TextColor3 = Color3.new(1, 1, 1),
+	Font = Enum.Font.GothamBold, TextSize = 26, AutoButtonColor = false, Visible = false,
+}, gui)
+round(bubble, 9999)
+new("UIStroke", { Color = Color3.fromRGB(150, 150, 150), Thickness = 1 }, bubble)
+
+local function makeDraggable(handle, target, onTap)
+	local dragging, moved, startIn, startPos = false, false, nil, nil
+	track(handle.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			dragging, moved = true, false
+			startIn, startPos = i.Position, target.Position
+			local ch
+			ch = i.Changed:Connect(function()
+				if i.UserInputState == Enum.UserInputState.End then
+					dragging = false
+					ch:Disconnect()
+					if onTap and not moved then onTap() end
+				end
+			end)
+		end
+	end))
+	track(UIS.InputChanged:Connect(function(i)
+		if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+			local d = i.Position - startIn
+			if d.Magnitude > 6 then moved = true end
+			target.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+		end
+	end))
+end
+
+-- title bar
+local title = new("Frame", { Size = UDim2.new(1, 0, 0, 34), BackgroundTransparency = 1 }, win)
+new("TextLabel", {
+	Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Text = "Siel Hub",
+	TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 15,
+}, title)
+local minBtn = new("TextButton", {
+	Position = UDim2.new(0, 4, 0, 2), Size = UDim2.fromOffset(30, 30), BackgroundTransparency = 1,
+	Text = "-", TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 18,
+}, title)
+local closeBtn = new("TextButton", {
+	AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -4, 0, 2), Size = UDim2.fromOffset(30, 30),
+	BackgroundTransparency = 1, Text = "X", TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 16,
+}, title)
+
+makeDraggable(title, win)
+makeDraggable(bubble, bubble, function()
+	bubble.Visible = false
+	win.Visible = true
+end)
+track(minBtn.Activated:Connect(function()
+	win.Visible = false
+	bubble.Visible = true
+end))
+
+---------------------------------------------------------------- pages / tabs
+local pages, tabBtns = {}, {}
+local tabBar = new("Frame", {
+	Position = UDim2.new(0, 8, 0, 38), Size = UDim2.new(1, -16, 0, 28), BackgroundTransparency = 1,
+}, win)
+new("UIListLayout", {
+	FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 4),
+	SortOrder = Enum.SortOrder.LayoutOrder,
+}, tabBar)
+
+local function newPage(name, order)
+	local p = new("ScrollingFrame", {
+		Position = UDim2.new(0, 8, 0, 74), Size = UDim2.new(1, -16, 1, -82), BackgroundTransparency = 1,
+		BorderSizePixel = 0, ScrollBarThickness = 3, AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		CanvasSize = UDim2.new(), Visible = false,
+	}, win)
+	new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, p)
+	local b = new("TextButton", {
+		Size = UDim2.new(1 / 4, -3, 1, 0), BackgroundColor3 = C.btn, Text = name, LayoutOrder = order,
+		TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 12, AutoButtonColor = false,
+	}, tabBar)
+	round(b, 5)
+	pages[name], tabBtns[name] = p, b
+	track(b.Activated:Connect(function()
+		for n, pg in pairs(pages) do
+			pg.Visible = (n == name)
+			tabBtns[n].BackgroundColor3 = (n == name) and C.sel or C.btn
+		end
+	end))
+	return p
+end
+
+local aimPage = newPage("AIM", 1)
+local espPage = newPage("ESP", 2)
+local trollPage = newPage("TROLL", 3)
+local spyPage = newPage("SPY", 4)
+
+---------------------------------------------------------------- components
+local function toggle(parent, text, def, cb)
+	local row = new("TextButton", {
+		Size = UDim2.new(1, 0, 0, 36), BackgroundColor3 = C.row, Text = "", AutoButtonColor = false,
+	}, parent)
+	round(row, 6)
+	local box = new("TextLabel", {
+		Position = UDim2.new(0, 8, 0.5, 0), AnchorPoint = Vector2.new(0, 0.5), Size = UDim2.fromOffset(22, 22),
+		BackgroundColor3 = C.bg, Text = "", TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 16,
+	}, row)
+	round(box, 4)
+	new("UIStroke", { Color = C.dim, Thickness = 1 }, box)
+	new("TextLabel", {
+		Position = UDim2.new(0, 40, 0, 0), Size = UDim2.new(1, -48, 1, 0), BackgroundTransparency = 1,
+		Text = text, TextColor3 = C.text, Font = Enum.Font.Gotham, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left,
+	}, row)
+	local value = def
+	local function set(v, silent)
+		value = v
+		box.Text = v and "X" or ""
+		if not silent then cb(v) end
+	end
+	set(def, true)
+	track(row.Activated:Connect(function() set(not value) end))
+	return set
+end
+
+local function slider(parent, label, min, max, def, fmt, cb)
+	local f = new("Frame", { Size = UDim2.new(1, 0, 0, 52), BackgroundColor3 = C.row, Active = true }, parent)
+	round(f, 6)
+	local lbl = new("TextLabel", {
+		Position = UDim2.new(0, 12, 0, 6), Size = UDim2.new(1, -24, 0, 18), BackgroundTransparency = 1,
+		Text = label .. ": " .. fmt(def), TextColor3 = C.text, Font = Enum.Font.Gotham, TextSize = 14,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	}, f)
+	local bar = new("Frame", {
+		Position = UDim2.new(0, 12, 0, 36), Size = UDim2.new(1, -24, 0, 6), BackgroundColor3 = C.track,
+	}, f)
+	round(bar, 3)
+	local frac0 = (def - min) / (max - min)
+	local fill = new("Frame", { Size = UDim2.new(frac0, 0, 1, 0), BackgroundColor3 = Color3.new(1, 1, 1) }, bar)
+	round(fill, 3)
+	local knob = new("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(frac0, 0, 0.5, 0), Size = UDim2.fromOffset(16, 16),
+		BackgroundColor3 = Color3.new(1, 1, 1),
+	}, bar)
+	round(knob, 9999)
+
+	local dragging = false
+	local function setX(x)
+		local frac = math.clamp((x - bar.AbsolutePosition.X) / math.max(bar.AbsoluteSize.X, 1), 0, 1)
+		local v = math.floor(min + (max - min) * frac + 0.5)
+		local fr = (v - min) / (max - min)
+		fill.Size = UDim2.new(fr, 0, 1, 0)
+		knob.Position = UDim2.new(fr, 0, 0.5, 0)
+		lbl.Text = label .. ": " .. fmt(v)
+		cb(v)
+	end
+	track(f.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			setX(i.Position.X)
+		end
+	end))
+	track(UIS.InputChanged:Connect(function(i)
+		if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+			setX(i.Position.X)
+		end
+	end))
+	track(UIS.InputEnded:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
+	end))
+end
+
+local function button(parent, text, cb)
+	local b = new("TextButton", {
+		Size = UDim2.new(1, 0, 0, 36), BackgroundColor3 = C.btn, Text = text, TextColor3 = C.text,
+		Font = Enum.Font.GothamBold, TextSize = 14, AutoButtonColor = true,
+	}, parent)
+	round(b, 6)
+	track(b.Activated:Connect(cb))
+	return b
+end
+
+local function note(parent, text)
+	new("TextLabel", {
+		Size = UDim2.new(1, 0, 0, 30), BackgroundTransparency = 1, Text = text, TextColor3 = C.dim,
+		Font = Enum.Font.Gotham, TextSize = 12, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left,
+	}, parent)
+end
+
+---------------------------------------------------------------- AIM tab
+toggle(aimPage, "Ativar Aimbot", false, function(v) state.aim = v end)
+toggle(aimPage, "Mostrar FOV", false, function(v) state.fov = v end)
+slider(aimPage, "FOV", 50, 500, 200, tostring, function(v) state.fovSize = v end)
+slider(aimPage, "Forca da mira", 10, 100, 70, function(v) return v .. "%" end, function(v) state.strength = v / 100 end)
+slider(aimPage, "Previsao", 0, 300, 100, function(v) return v .. "ms" end, function(v) state.predict = v end)
+note(aimPage, "Mira no assassino quando voce esta com a arma na mao.")
+
+track(RunService.RenderStepped:Connect(function()
+	local cam = Workspace.CurrentCamera
+	if not cam then return end
+	fovRing.Visible = state.fov
+	fovRing.Size = UDim2.fromOffset(state.fovSize * 2, state.fovSize * 2)
+	if not state.aim then return end
+	local mc = lp.Character
+	if not (mc and mc:FindFirstChild("Gun")) then return end
+	local center = cam.ViewportSize / 2
+	local best, bestD
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= lp and p.Character and getRole(p) == "murderer" then
+			local head = p.Character:FindFirstChild("Head")
+			local hrp = p.Character:FindFirstChild("HumanoidRootPart")
+			local h = p.Character:FindFirstChildOfClass("Humanoid")
+			if head and hrp and h and h.Health > 0 then
+				local pos = head.Position + hrp.AssemblyLinearVelocity * (state.predict / 1000)
+				local sp, on = cam:WorldToViewportPoint(pos)
+				if on then
+					local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+					if d <= state.fovSize and (not bestD or d < bestD) then best, bestD = pos, d end
+				end
+			end
+		end
+	end
+	if best then
+		cam.CFrame = cam.CFrame:Lerp(CFrame.lookAt(cam.CFrame.Position, best), state.strength)
+	end
+end))
+
+---------------------------------------------------------------- ESP tab
+local function clearESP(p)
+	local c = p.Character
+	if not c then return end
+	local h = c:FindFirstChild("MilkESP")
+	if h then h:Destroy() end
+	local head = c:FindFirstChild("Head")
+	local t = head and head:FindFirstChild("MilkTag")
+	if t then t:Destroy() end
+end
+local function clearAll()
+	for _, p in ipairs(Players:GetPlayers()) do pcall(clearESP, p) end
+end
+
+local function applyESP(p)
+	if p == lp then return end
+	local char = p.Character
+	if not char then return end
+	local role = getRole(p)
+	local col = ROLE_COLORS[role]
+
+	local h = char:FindFirstChild("MilkESP")
+	if not h then
+		h = new("Highlight", {
+			Name = "MilkESP", FillTransparency = 0.5, OutlineTransparency = 0,
+			DepthMode = Enum.HighlightDepthMode.AlwaysOnTop,
+		}, char)
+	end
+	h.FillColor, h.OutlineColor = col, col
+
+	local head = char:FindFirstChild("Head")
+	if not head then return end
+	local tag = head:FindFirstChild("MilkTag")
+	if state.names then
+		if not tag then
+			tag = new("BillboardGui", {
+				Name = "MilkTag", Adornee = head, AlwaysOnTop = true,
+				Size = UDim2.fromOffset(120, 34), StudioOffset = Vector3.new(0, 2, 0),
+			}, head)
+			new("TextLabel", {
+				Name = "L", Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1,
+				Font = Enum.Font.GothamBold, TextSize = 13, TextStrokeTransparency = 0.3,
+			}, tag)
+		end
+		local l = tag.L
+		l.Text = p.DisplayName .. (ROLE_NAMES[role] ~= "" and ("\n" .. ROLE_NAMES[role]) or "")
+		l.TextColor3 = col
+	elseif tag then
+		tag:Destroy()
+	end
+end
+
+toggle(espPage, "Ativar ESP", false, function(v)
+	state.esp = v
+	if not v then clearAll() end
+end)
+toggle(espPage, "Mostrar nomes", true, function(v) state.names = v end)
+note(espPage, "Vermelho: assassino. Azul: sheriff. Verde: inocente.")
+
+-- arma caida
+local gunDrop, gunHl, gunTag
+local gunBusy, lastGrab = false, 0
+
+for _, o in ipairs(Workspace:GetDescendants()) do
+	if o.Name == "GunDrop" then gunDrop = o break end
+end
+track(Workspace.DescendantAdded:Connect(function(o)
+	if o.Name == "GunDrop" then gunDrop = o end
+end))
+
+local function getGun()
+	if gunDrop and gunDrop.Parent then return gunDrop end
+	gunDrop = Workspace:FindFirstChild("GunDrop", true)
+	return gunDrop
+end
+local function gunCF(g)
+	return g:IsA("BasePart") and g.CFrame or g:GetPivot()
+end
+
+local function clearGunESP()
+	if gunHl then gunHl:Destroy() gunHl = nil end
+	if gunTag then gunTag:Destroy() gunTag = nil end
+end
+local function updateGunESP(g)
+	if not g then clearGunESP() return end
+	if gunHl and gunHl.Parent == g then return end
+	clearGunESP()
+	local yellow = Color3.fromRGB(255, 220, 60)
+	gunHl = new("Highlight", {
+		Name = "MilkGunESP", FillColor = yellow, OutlineColor = yellow, FillTransparency = 0.3,
+		DepthMode = Enum.HighlightDepthMode.AlwaysOnTop,
+	}, g)
+	local adornee = g:IsA("BasePart") and g or g:FindFirstChildWhichIsA("BasePart", true)
+	if adornee then
+		gunTag = new("BillboardGui", {
+			Name = "MilkGunTag", Adornee = adornee, AlwaysOnTop = true,
+			Size = UDim2.fromOffset(100, 24), StudioOffset = Vector3.new(0, 2, 0),
+		}, adornee)
+		new("TextLabel", {
+			Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Text = "ARMA", TextColor3 = yellow,
+			Font = Enum.Font.GothamBold, TextSize = 14, TextStrokeTransparency = 0.3,
+		}, gunTag)
+	end
+end
+
+local function grabGun(silent)
+	if gunBusy then return end
+	local g = getGun()
+	if not g then
+		if not silent then notify("nenhuma arma caida agora") end
+		return
+	end
+	local mine, h = root(lp), hum(lp)
+	if not (mine and h and h.Health > 0) then return end
+	gunBusy = true
+	lastGrab = os.clock()
+	local origin = mine.CFrame
+	task.spawn(function()
+		local t0 = os.clock()
+		while running and g.Parent and os.clock() - t0 < 0.7 do
+			local m = root(lp)
+			if not m then break end
+			m.CFrame = gunCF(g)
+			m.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+			RunService.Heartbeat:Wait()
+		end
+		local m = root(lp)
+		if m then
+			m.CFrame = origin
+			m.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+		end
+		gunBusy = false
+	end)
+end
+
+toggle(espPage, "ESP arma caida", false, function(v)
+	state.gunEsp = v
+	if not v then clearGunESP() end
+end)
+toggle(espPage, "Auto TP arma caida (vai e volta)", false, function(v)
+	state.autoGun = v
+end)
+button(espPage, "TP para arma caida", function() grabGun(false) end)
+
+task.spawn(function()
+	while running do
+		if state.esp then
+			for _, p in ipairs(Players:GetPlayers()) do pcall(applyESP, p) end
+		end
+		if state.gunEsp or state.autoGun then
+			local g = getGun()
+			if state.gunEsp then pcall(updateGunESP, g) end
+			if state.autoGun and g and not gunBusy and not hasTool(lp, "Gun") and os.clock() - lastGrab > 3 then
+				grabGun(true)
+			end
+		end
+		task.wait(0.4)
+	end
+end)
+
+---------------------------------------------------------------- TROLL tab
+local targetLabel = new("TextLabel", {
+	Size = UDim2.new(1, 0, 0, 22), BackgroundTransparency = 1, Text = "Alvo: nenhum", TextColor3 = C.text,
+	Font = Enum.Font.GothamBold, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = 1,
+}, trollPage)
+
+local listBox = new("Frame", {
+	Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, LayoutOrder = 2,
+}, trollPage)
+new("UIGridLayout", {
+	CellSize = UDim2.new(0.5, -3, 0, 30), CellPadding = UDim2.fromOffset(6, 6), SortOrder = Enum.SortOrder.Name,
+}, listBox)
+
+local listButtons = {}
+local setSpec, setSit, setOrbit
+
+local function restoreCam()
+	local cam = Workspace.CurrentCamera
+	local h = hum(lp)
+	if cam and h then cam.CameraSubject = h end
+end
+
+local function setTarget(p)
+	state.target = p
+	targetLabel.Text = "Alvo: " .. (p and p.DisplayName or "nenhum")
+	for pl, b in pairs(listButtons) do
+		b.BackgroundColor3 = (pl == p) and C.sel or C.btn
+	end
+	if state.spectate then
+		if p and hum(p) then
+			Workspace.CurrentCamera.CameraSubject = hum(p)
+		else
+			state.spectate = false
+			if setSpec then setSpec(false, true) end
+			restoreCam()
+		end
+	end
+end
+
+local function refreshList()
+	for _, b in pairs(listButtons) do b:Destroy() end
+	listButtons = {}
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= lp then
+			local b = new("TextButton", {
+				Name = p.Name, BackgroundColor3 = (p == state.target) and C.sel or C.btn,
+				Text = p.DisplayName .. " (@" .. p.Name .. ")", TextColor3 = C.text, Font = Enum.Font.Gotham,
+				TextSize = 11, TextTruncate = Enum.TextTruncate.AtEnd, AutoButtonColor = false,
+			}, listBox)
+			round(b, 5)
+			listButtons[p] = b
+			b.Activated:Connect(function() setTarget(p) end)
+		end
+	end
+end
+refreshList()
+track(Players.PlayerAdded:Connect(refreshList))
+track(Players.PlayerRemoving:Connect(function(p)
+	if p == state.target then setTarget(nil) end
+	task.defer(refreshList)
+end))
+
+local sub = new("TextLabel", {
+	Size = UDim2.new(1, 0, 0, 20), BackgroundTransparency = 1, Text = "ACOES NO ALVO", TextColor3 = C.dim,
+	Font = Enum.Font.GothamBold, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = 3,
+}, trollPage)
+
+local actions = new("Frame", {
+	Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, LayoutOrder = 4,
+}, trollPage)
+new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, actions)
+
+local function needTarget()
+	if state.target and root(state.target) then return true end
+	notify("selecione um alvo vivo")
+	return false
+end
+
+local flinging = false
+button(actions, "Fling no alvo", function()
+	if flinging or not needTarget() then return end
+	local mhrp = root(lp)
+	if not mhrp then return end
+	flinging = true
+	local target = state.target
+	local origin = mhrp.CFrame
+	task.spawn(function()
+		local t0 = os.clock()
+		while running and os.clock() - t0 < 1.6 do
+			local thrp, mine = root(targe
